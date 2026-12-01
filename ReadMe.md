@@ -137,12 +137,12 @@ These instructions are for people who want to **use** the ready-made Mac app. Yo
 
 ### Step 1: Download and Unzip the App
 
-1. Go to the [latest release page](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases/latest).
-2. Under **Assets**, download the Mac file (`eBL_Photo_Stitcher_macOS.zip`).
-3. Double-click the downloaded `.zip` file in your **Downloads** folder to unzip it. This creates **eBL Photo Stitcher.app**.
-4. Drag **eBL Photo Stitcher.app** into your **Applications** folder.
+1. Open the [Releases page](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases). For the latest changes, choose the **macOS build** pre-release with the highest build number (not the most recent publication date). For an official versioned release, use the [latest stable release](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases/latest).
+2. These automated packages target macOS 15 (Sequoia) or later; older systems are not supported by these builds. In the Apple menu, select **About This Mac**. If the **Chip** is Apple M-series, download `eBL_Photo_Stitcher_macOS_arm64.zip`. If the **Processor** is Intel, download `eBL_Photo_Stitcher_macOS_x86_64.zip`. Older releases may contain the legacy Apple Silicon file `eBL_Photo_Stitcher_macOS.zip` instead.
+3. Double-click the ZIP in Downloads to extract **eBL Photo Stitcher.app**, then drag it into Applications.
+4. For subsequent updates, return to the Releases page and download the newer package for your Mac.
 
-> **Note:** The Mac app is built automatically on Apple Silicon (M1/M2/M3/M4) Macs. To check which kind of Mac you have, click the Apple menu  → **About This Mac**. If it lists a **Chip** called "Apple M…", the app is built for your Mac. If it lists an **Intel** processor and the app does not start, see [Packaging (Optional)](#packaging-optional) to build the app yourself.
+The corresponding `.sha256` files are optional integrity checks, not installers. Dependency manifests record the resolved Python and Homebrew versions. Snapshot builds display their commit identifier and check for newer numbered snapshots; stable builds check stable releases. The snapshot release notes link to the exact source commit and build run. These automated snapshots are pre-releases, not a substitute for official stable versions; use stable releases if you do not need the newest changes.
 
 ### Step 2: Allow macOS to Open the App
 
@@ -518,18 +518,33 @@ You can package this application into a standalone executable using PyInstaller:
 pyinstaller eBLImageProcessor.spec
 ```
 
-For compilation with Mac: create a virtual environment using venv, install dependencies from `requirements.txt`, and executed `pyinstaller eBL_Photo_Stitcher_MacOS.spec`. There were issues `with requirements.txt`. The `git diff` is as follows:
+### Automated macOS builds (recommended)
 
+The [Build macOS App workflow](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/actions/workflows/build-macos.yml) builds separate native Apple Silicon (arm64) and Intel (x86_64) ZIP packages using GitHub-hosted macOS 15 runners and Python 3.11.
+
+- Pull requests to `main` build and smoke-test both architectures without publishing releases.
+- Each push to `main` automatically builds both packages. After both extracted applications pass architecture and startup checks, the workflow publishes a downloadable pre-release tagged `macos-build-<full commit SHA>`. Existing snapshots are not overwritten. These pre-releases do not replace the latest stable release.
+- Pushing a version tag matching `v*` builds and attaches the ZIPs and checksums to that versioned release.
+- Maintainers can also select **Run workflow** on the Actions page. Running on `main` produces or reuses its snapshot; running on another branch produces temporary workflow artifacts only.
+
+Users do not need a GitHub account or developer assistance to download the public release assets. If a build fails, previous successful downloads remain available. The builds are not Developer ID signed or notarized, and the smoke tests do not establish compatibility with every older macOS version or exercise the full tablet-processing pipeline.
+
+### Building locally on a Mac
+
+Use a native Python 3.11 environment for the target Mac architecture. The build script applies Mac-only constraints for Intel wheels and performs a native-library import check before packaging. Install the system dependencies and then run the existing build script:
+
+```bash
+brew install cairo libffi gobject-introspection inih exiv2
+python3.11 -m venv .venv
+source .venv/bin/activate
+bash build_executable_macos.sh
 ```
--python-tk@3.9
--inih
-+# python-tk@3.9
-+# inih
- exiv2
- piexif
- ```
 
-`python-tk@3.9` and `inih` may have to be installed via `brew`. The program could be compiled on an Intel Mac, but not on a MacBook M1.
+The packaged application is generated under `dist/eBL Photo Stitcher.app`. To test the packaged startup from Terminal:
+
+```bash
+"dist/eBL Photo Stitcher.app/Contents/MacOS/eBL Photo Stitcher" --smoke-test
+```
 
 ## U2NET Model Setup
 The application uses the U2NET model for AI-powered object extraction via the rembg library. To avoid downloading the model during runtime:

@@ -44,6 +44,8 @@ try:
     from gui_museum_options import MuseumOptionsManager
 
 except ImportError as e:
+    if "--smoke-test" in sys.argv:
+        raise
 
     expected_lib_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "lib")
@@ -447,7 +449,79 @@ class ImageProcessorApp:
             self.version_checker.open_releases_page()
 
 
+def verify_bundled_macos_libraries():
+    """Detect dependencies accidentally loaded from the CI machine."""
+    import ctypes
+    from pathlib import Path
+
+    bundle = Path(sys._MEIPASS).resolve()
+    dyld = ctypes.CDLL(None)
+    dyld._dyld_image_count.restype = ctypes.c_uint32
+    dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+    dyld._dyld_get_image_name.restype = ctypes.c_char_p
+    images = []
+    for index in range(dyld._dyld_image_count()):
+        name = dyld._dyld_get_image_name(index)
+        if name:
+            images.append(Path(os.fsdecode(name)).resolve())
+
+    outside = [
+        path for path in images if not path.is_relative_to(bundle)
+        and (
+            path.is_relative_to("/opt/homebrew")
+            or path.is_relative_to("/usr/local")
+            or "/hostedtoolcache/" in str(path)
+        )
+    ]
+    if outside:
+        raise RuntimeError(f"Native libraries loaded from outside the bundle: {outside}")
+    if not any(path.name.startswith("libcairo.") and path.is_relative_to(bundle)
+               for path in images):
+        raise RuntimeError("Bundled Cairo library was not loaded")
+
+
+def smoke_test():
+    """Exercise the packaged application without processing real photographs."""
+    import cairosvg
+    import cv2
+    import onnxruntime
+    import pyexiv2
+    import rawpy
+    from workflow_imports import IMPORTS_AVAILABLE
+
+    if not IMPORTS_AVAILABLE:
+        raise RuntimeError("Processing modules failed to import")
+    if "CPUExecutionProvider" not in onnxruntime.get_available_providers():
+        raise RuntimeError("ONNX Runtime CPU provider is unavailable")
+    if not cairosvg.svg2png(
+        bytestring=b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+    ).startswith(bytes.fromhex("89504e47")):
+        raise RuntimeError("Cairo SVG rendering failed")
+    if not cv2.__version__ or not hasattr(rawpy, "imread") or not hasattr(pyexiv2, "Image"):
+        raise RuntimeError("Native imaging libraries failed to load")
+    for path in (ICON_FILE_ASSET_PATH, RULER_TEMPLATE_1CM_PATH_ASSET,
+                 RULER_TEMPLATE_2CM_PATH_ASSET, RULER_TEMPLATE_5CM_PATH_ASSET):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+
+    root = tk.Tk()
+    original_stdout = sys.stdout
+    try:
+        root.withdraw()
+        ImageProcessorApp(root)
+        root.update_idletasks()
+        if (sys.platform == "darwin" and getattr(sys, "frozen", False)
+                and os.environ.get("EBL_VERIFY_BUNDLED_LIBRARIES") == "1"):
+            verify_bundled_macos_libraries()
+    finally:
+        sys.stdout = original_stdout
+        root.destroy()
+
+
 if __name__ == "__main__":
+    if "--smoke-test" in sys.argv:
+        smoke_test()
+        sys.exit(0)
 
     try:
 

@@ -39,6 +39,9 @@ def collect_metadata(packages):
 
 
 metadata_datas = collect_metadata(METADATA_PACKAGES)
+build_info = Path("build/build-info.json")
+if build_info.is_file():
+    metadata_datas.append((str(build_info.resolve()), "."))
 
 def get_homebrew_prefix():
     """Get the Homebrew prefix path (/usr/local or /opt/homebrew)."""
@@ -50,44 +53,42 @@ def get_homebrew_prefix():
             return '/opt/homebrew'
         return '/usr/local'
 
-def get_cairo_dependencies():
+def get_homebrew_dependencies():
+    """Bundle Homebrew libraries required by Cairo and the pyexiv2 wheel."""
     prefix = get_homebrew_prefix()
-    main_lib_path = Path(prefix) / 'lib' / 'libcairo.2.dylib'
+    required = (
+        Path(prefix) / "opt" / "cairo" / "lib" / "libcairo.2.dylib",
+        Path(prefix) / "opt" / "inih" / "lib" / "libINIReader.0.dylib",
+        Path(prefix) / "opt" / "inih" / "lib" / "libinih.0.dylib",
+        Path(prefix) / "opt" / "exiv2" / "lib" / "libexiv2.28.dylib",
+    )
+    for lib in required:
+        if not lib.is_file():
+            raise FileNotFoundError(f"Required macOS library missing: {lib}")
 
-    if not main_lib_path.exists():
-        print(f"WARNING: libcairo.2.dylib not found at {main_lib_path}. SVG support will likely fail.")
-        return []
+    # Keep the ABI filenames (not just the resolved versioned filenames) so
+    # dynamic imports and @rpath references resolve inside the .app.
+    libraries = {str(lib) for lib in required}
+    processed = set()
+    while libraries - processed:
+        library = (libraries - processed).pop()
+        output = subprocess.check_output(["otool", "-L", library], text=True)
+        for line in output.splitlines()[1:]:
+            dependency = line.strip().split(" ")[0]
+            if dependency.startswith(prefix + "/"):
+                if not Path(dependency).is_file():
+                    raise FileNotFoundError(f"Missing dependency of {library}: {dependency}")
+                libraries.add(dependency)
+        processed.add(library)
+    return [(library, ".") for library in sorted(libraries)]
 
-    def find_deps(file_path):
-        deps = set()
-        try:
-            output = subprocess.check_output(['otool', '-L', str(file_path)], text=True)
-            for line in output.splitlines()[1:]:
-                dep_path_str = line.strip().split(' ')[0]
-                if dep_path_str.startswith(prefix):
-                    deps.add(dep_path_str)
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            pass
-        return deps
 
-    all_deps = {str(main_lib_path.resolve())}
-    processed_deps = set()
-    while True:
-        new_deps_to_check = all_deps - processed_deps
-        if not new_deps_to_check:
-            break
-        for dep in new_deps_to_check:
-            found = find_deps(dep)
-            all_deps.update(found)
-            processed_deps.add(dep)
-    return [(dep, '.') for dep in all_deps]
-
-cairo_binaries = get_cairo_dependencies()
+homebrew_binaries = get_homebrew_dependencies()
 
 a = Analysis(
     ["gui_app.py"],
     pathex=["./lib"],
-    binaries=pyexiv2_binaries + cairo_binaries,
+    binaries=pyexiv2_binaries + homebrew_binaries,
     datas=[
         ("assets", "assets"),
         ("lib", "lib"),
@@ -107,7 +108,7 @@ a = Analysis(
     + pyexiv2_hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=["hooks/macos_cairo.py"],
     excludes=[],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -161,7 +162,7 @@ app = BUNDLE(
         "CFBundleSignature": "EBLS",
         "CFBundleExecutable": "eBL Photo Stitcher",
         "CFBundleIconFile": "eBL_Logo.icns",
-        "LSMinimumSystemVersion": "10.13.0",
+        "LSMinimumSystemVersion": "15.0",
         "NSHighResolutionCapable": True,
         "NSRequiresAquaSystemAppearance": False,
         "LSApplicationCategoryType": "public.app-category.photography",
@@ -333,7 +334,7 @@ def create_pkg():
         raise
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and os.environ.get("EBL_SKIP_MACOS_INSTALLER") != "1":
     import sys
 
     if sys.platform != "darwin":

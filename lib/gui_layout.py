@@ -100,7 +100,7 @@ class LayoutManager:
         if latest_version is None:
 
             version_button.config(
-                text=f"Latest Version ({get_current_version_func()})",
+                text=f"Update check unavailable ({get_current_version_func()})",
                 fg="gray",
                 cursor="arrow",
                 font=('Helvetica', 10),
@@ -118,7 +118,7 @@ class LayoutManager:
         else:
 
             version_button.config(
-                text=f"Latest Version ({get_current_version_func()})",
+                text=f"Up to date ({get_current_version_func()})",
                 fg="gray",
                 cursor="arrow",
                 font=('Helvetica', 10),

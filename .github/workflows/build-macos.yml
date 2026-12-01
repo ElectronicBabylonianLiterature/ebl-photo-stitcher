@@ -2,49 +2,195 @@ name: Build macOS App
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  release-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - run: python tests/test_macos_release.py
+
   build-macos:
-    runs-on: macos-latest
+    needs: release-tests
+    name: Build and verify macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            python_arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+            python_arch: x64
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          architecture: ${{ matrix.python_arch }}
+
+      - name: Check build architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          python -c 'import os, platform; assert platform.machine() == os.environ["ARCH"]'
 
       - name: Install Homebrew dependencies
-        run: |
-          brew install cairo libffi gobject-introspection
+        run: brew install cairo libffi gobject-introspection inih exiv2
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pyinstaller
+          python -m pip install --only-binary=:all: -r requirements.txt -c constraints-macos.txt
+          python -m pip install pyinstaller==6.22.3
+          python -m pip check
+
+      - name: Record build identity and dependencies
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p build
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          ref = os.environ["GITHUB_REF"]
+          info = {"sha": os.environ["GITHUB_SHA"],
+                  "sequence": int(os.environ["GITHUB_RUN_NUMBER"]),
+                  "channel": "snapshot" if ref == "refs/heads/main" else
+                             "stable" if ref.startswith("refs/tags/v") else "test"}
+          if info["channel"] == "stable":
+              info["version"] = ref.removeprefix("refs/tags/")
+          Path("build/build-info.json").write_text(json.dumps(info))
+          PY
+          python -m pip freeze > "build/dependencies-$ARCH.txt"
+          brew list --versions >> "build/dependencies-$ARCH.txt"
 
       - name: Build macOS app
+        env:
+          EBL_SKIP_MACOS_INSTALLER: '1'
         run: |
-          pyinstaller eBL_Photo_Stitcher_MacOS.spec --clean
+          # These paths are used only during the build, never by the installed app.
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib:$(brew --prefix exiv2)/lib:$(brew --prefix inih)/lib"
+          python -c 'import cairosvg, pyexiv2, rawpy, cv2, onnxruntime; from rembg import remove'
+          python -m PyInstaller eBL_Photo_Stitcher_MacOS.spec --clean
 
-      - name: Create ZIP archive
+      - name: Archive application and verify the extracted bundle
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          cd dist
-          zip -r "eBL_Photo_Stitcher_macOS.zip" "eBL Photo Stitcher.app"
+          set -euo pipefail
+          app="eBL Photo Stitcher.app"
+          zip="eBL_Photo_Stitcher_macOS_$ARCH.zip"
+          # Preserve framework symlinks, executable permissions and macOS metadata.
+          ditto -c -k --sequesterRsrc --keepParent "dist/$app" "dist/$zip"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          ditto -x -k "dist/$zip" "$tmp"
+          binary="$tmp/$app/Contents/MacOS/eBL Photo Stitcher"
+          test -x "$binary"
+          test "$(lipo -archs "$binary")" = "$ARCH"
+          plutil -lint "$tmp/$app/Contents/Info.plist"
+          python - "$binary" "$tmp" <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
 
-      - name: Upload build artifact
+          # Simulate a fresh user's Finder environment, not the build shell.
+          home = Path(sys.argv[2]) / "home"
+          home.mkdir()
+          env = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("DYLD_", "PYTHON"))}
+          env.update(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+                     EBL_VERIFY_BUNDLED_LIBRARIES="1")
+          subprocess.run([sys.argv[1], "--smoke-test"], cwd=sys.argv[2],
+                         env=env, check=True, timeout=120)
+          PY
+          cp "build/dependencies-$ARCH.txt" dist/
+          (cd dist && shasum -a 256 "$zip" > "$zip.sha256")
+
+      - name: Upload verified build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: eBL-Photo-Stitcher-macOS
-          path: dist/eBL_Photo_Stitcher_macOS.zip
+          name: eBL-Photo-Stitcher-macOS-${{ matrix.arch }}
+          path: |
+            dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip
+            dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip.sha256
+            dist/dependencies-${{ matrix.arch }}.txt
+          if-no-files-found: error
+          overwrite: true
 
-      - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/')
+  publish-macos:
+    name: Publish macOS downloads
+    needs: build-macos
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: macos-release-${{ github.sha }}-${{ github.ref }}
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download verified archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: eBL-Photo-Stitcher-macOS-*
+          merge-multiple: true
+          path: packages
+
+      - name: Verify release assets
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            sha256sum --check "eBL_Photo_Stitcher_macOS_$arch.zip.sha256"
+          done
+
+      - name: Publish main-branch snapshot
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash scripts/publish-macos-snapshot.sh
+
+      - name: Upload to versioned release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/eBL_Photo_Stitcher_macOS.zip
+          files: |
+            packages/*.zip
+            packages/*.sha256
+            packages/dependencies-*.txt
+          fail_on_unmatched_files: true
