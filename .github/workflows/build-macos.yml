@@ -77,11 +77,20 @@ jobs:
           test "$(lipo -archs "$binary")" = "$ARCH"
           plutil -lint "$tmp/$app/Contents/Info.plist"
           python - "$binary" "$tmp" <<'PY'
+          import os
           import subprocess
           import sys
+          from pathlib import Path
 
+          # Simulate a fresh user's Finder environment, not the build shell.
+          home = Path(sys.argv[2]) / "home"
+          home.mkdir()
+          env = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("DYLD_", "PYTHON"))}
+          env.update(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+                     EBL_VERIFY_BUNDLED_LIBRARIES="1")
           subprocess.run([sys.argv[1], "--smoke-test"], cwd=sys.argv[2],
-                         check=True, timeout=120)
+                         env=env, check=True, timeout=120)
           PY
           (cd dist && shasum -a 256 "$zip" > "$zip.sha256")
 
@@ -130,24 +139,42 @@ jobs:
         run: |
           set -euo pipefail
           tag="macos-build-$GITHUB_SHA"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            # A completed release is immutable from this workflow's perspective.
-            # Do not silently overwrite it on retries or publish a partial release.
-            gh release view "$tag" --json isDraft,assets | python -c '
-          import json, sys
-          release = json.load(sys.stdin)
-          expected = {f"eBL_Photo_Stitcher_macOS_{arch}.zip{suffix}"
-                      for arch in ("arm64", "x86_64") for suffix in ("", ".sha256")}
-          actual = {asset["name"] for asset in release["assets"]}
-          if release["isDraft"] or not expected <= actual:
-              sys.exit("Existing snapshot is incomplete; inspect the release before retrying.")
-          '
-            exit 0
+          expected='["eBL_Photo_Stitcher_macOS_arm64.zip","eBL_Photo_Stitcher_macOS_arm64.zip.sha256","eBL_Photo_Stitcher_macOS_x86_64.zip","eBL_Photo_Stitcher_macOS_x86_64.zip.sha256"]'
+
+          release_json() {
+            gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets
+          }
+          complete() {
+            jq -e --argjson expected "$expected" '
+              ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | sort)
+              == ($expected | sort)
+            ' >/dev/null
+          }
+
+          if release="$(release_json)"; then
+            # Only recover our own commit-specific pre-release.
+            jq -e --arg sha "$GITHUB_SHA" '
+              .isPrerelease and .targetCommitish == $sha
+            ' <<< "$release" >/dev/null
+            if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+              complete <<< "$release"
+              # Never replace assets on an already published snapshot.
+              gh api "repos/$GH_REPO/git/ref/tags/$tag" \
+                --jq '.object.sha' | grep -Fx "$GITHUB_SHA"
+              exit 0
+            fi
+          else
+            # Create an unpublished draft first. An interrupted asset upload
+            # can be retried without exposing an incomplete download.
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --prerelease --latest=false \
+              --title "macOS build $(echo "$GITHUB_SHA" | cut -c1-12)" \
+              --notes "Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
-          gh release create "$tag" packages/*.zip packages/*.sha256 \
-            --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "macOS build $(echo "$GITHUB_SHA" | cut -c1-12)" \
-            --notes "Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          gh release upload "$tag" packages/*.zip packages/*.sha256 --clobber
+          release_json | complete
+          gh release edit "$tag" --draft=false --prerelease --latest=false
 
       - name: Upload to versioned release
         if: startsWith(github.ref, 'refs/tags/v')
