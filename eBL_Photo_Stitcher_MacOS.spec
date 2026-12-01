@@ -39,6 +39,9 @@ def collect_metadata(packages):
 
 
 metadata_datas = collect_metadata(METADATA_PACKAGES)
+build_info = Path("build/build-info.json")
+if build_info.is_file():
+    metadata_datas.append((str(build_info.resolve()), "."))
 
 def get_homebrew_prefix():
     """Get the Homebrew prefix path (/usr/local or /opt/homebrew)."""
@@ -159,7 +162,7 @@ app = BUNDLE(
         "CFBundleSignature": "EBLS",
         "CFBundleExecutable": "eBL Photo Stitcher",
         "CFBundleIconFile": "eBL_Logo.icns",
-        "LSMinimumSystemVersion": "10.13.0",
+        "LSMinimumSystemVersion": "15.0",
         "NSHighResolutionCapable": True,
         "NSRequiresAquaSystemAppearance": False,
         "LSApplicationCategoryType": "public.app-category.photography",
