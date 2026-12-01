@@ -1,0 +1,9 @@
+# Build-only constraints; leave other platforms' dependencies unchanged.
+# Intel wheels for modern Numba/LLVM and RAW processing are no longer published
+# consistently. These releases publish CPython 3.11 x86_64 macOS wheels.
+numba==0.61.2; sys_platform == "darwin" and platform_machine == "x86_64"
+llvmlite==0.44.0; sys_platform == "darwin" and platform_machine == "x86_64"
+rawpy==0.25.1; sys_platform == "darwin" and platform_machine == "x86_64"
+# The last Intel PyTorch wheel is 2.2.2, which uses the NumPy 1.x ABI.
+numpy==1.26.4; sys_platform == "darwin" and platform_machine == "x86_64"
+opencv-python<4.12; sys_platform == "darwin" and platform_machine == "x86_64"
