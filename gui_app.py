@@ -44,6 +44,8 @@ try:
     from gui_museum_options import MuseumOptionsManager
 
 except ImportError as e:
+    if "--smoke-test" in sys.argv:
+        raise
 
     expected_lib_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "lib")
@@ -447,7 +449,45 @@ class ImageProcessorApp:
             self.version_checker.open_releases_page()
 
 
+def smoke_test():
+    """Exercise the packaged application without processing real photographs."""
+    import cairosvg
+    import cv2
+    import onnxruntime
+    import pyexiv2
+    import rawpy
+    from workflow_imports import IMPORTS_AVAILABLE
+
+    if not IMPORTS_AVAILABLE:
+        raise RuntimeError("Processing modules failed to import")
+    if "CPUExecutionProvider" not in onnxruntime.get_available_providers():
+        raise RuntimeError("ONNX Runtime CPU provider is unavailable")
+    if not cairosvg.svg2png(
+        bytestring=b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+    ).startswith(b"\\x89PNG"):
+        raise RuntimeError("Cairo SVG rendering failed")
+    if not cv2.__version__ or not rawpy or not pyexiv2:
+        raise RuntimeError("Native imaging libraries failed to load")
+    for path in (ICON_FILE_ASSET_PATH, RULER_TEMPLATE_1CM_PATH_ASSET,
+                 RULER_TEMPLATE_2CM_PATH_ASSET, RULER_TEMPLATE_5CM_PATH_ASSET):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+
+    root = tk.Tk()
+    original_stdout = sys.stdout
+    try:
+        root.withdraw()
+        ImageProcessorApp(root)
+        root.update_idletasks()
+    finally:
+        sys.stdout = original_stdout
+        root.destroy()
+
+
 if __name__ == "__main__":
+    if "--smoke-test" in sys.argv:
+        smoke_test()
+        sys.exit(0)
 
     try:
 
