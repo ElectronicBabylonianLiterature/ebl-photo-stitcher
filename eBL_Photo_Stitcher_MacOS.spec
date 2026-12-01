@@ -333,7 +333,7 @@ def create_pkg():
         raise
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and os.environ.get("EBL_SKIP_MACOS_INSTALLER") != "1":
     import sys
 
     if sys.platform != "darwin":
