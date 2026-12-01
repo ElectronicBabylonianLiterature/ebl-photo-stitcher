@@ -531,10 +531,10 @@ Users do not need a GitHub account or developer assistance to download the publi
 
 ### Building locally on a Mac
 
-Use a native Python 3.11 environment for the target Mac architecture. Install the system dependencies and then run the existing build script:
+Use a native Python 3.11 environment for the target Mac architecture. The build script applies Mac-only constraints for Intel wheels and performs a native-library import check before packaging. Install the system dependencies and then run the existing build script:
 
 ```bash
-brew install cairo libffi gobject-introspection
+brew install cairo libffi gobject-introspection inih exiv2
 python3.11 -m venv .venv
 source .venv/bin/activate
 bash build_executable_macos.sh
