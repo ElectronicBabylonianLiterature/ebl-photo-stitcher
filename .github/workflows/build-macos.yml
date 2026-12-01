@@ -93,6 +93,7 @@ jobs:
             dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip
             dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip.sha256
           if-no-files-found: error
+          overwrite: true
 
   publish-macos:
     name: Publish macOS downloads
