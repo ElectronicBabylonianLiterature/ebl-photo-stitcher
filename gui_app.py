@@ -449,6 +449,37 @@ class ImageProcessorApp:
             self.version_checker.open_releases_page()
 
 
+def verify_bundled_macos_libraries():
+    """Detect dependencies accidentally loaded from the CI machine."""
+    import ctypes
+    from pathlib import Path
+
+    bundle = Path(sys._MEIPASS).resolve()
+    dyld = ctypes.CDLL(None)
+    dyld._dyld_image_count.restype = ctypes.c_uint32
+    dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+    dyld._dyld_get_image_name.restype = ctypes.c_char_p
+    images = []
+    for index in range(dyld._dyld_image_count()):
+        name = dyld._dyld_get_image_name(index)
+        if name:
+            images.append(Path(os.fsdecode(name)).resolve())
+
+    outside = [
+        path for path in images if not path.is_relative_to(bundle)
+        and (
+            path.is_relative_to("/opt/homebrew")
+            or path.is_relative_to("/usr/local")
+            or "/hostedtoolcache/" in str(path)
+        )
+    ]
+    if outside:
+        raise RuntimeError(f"Native libraries loaded from outside the bundle: {outside}")
+    if not any(path.name.startswith("libcairo.") and path.is_relative_to(bundle)
+               for path in images):
+        raise RuntimeError("Bundled Cairo library was not loaded")
+
+
 def smoke_test():
     """Exercise the packaged application without processing real photographs."""
     import cairosvg
@@ -479,6 +510,9 @@ def smoke_test():
         root.withdraw()
         ImageProcessorApp(root)
         root.update_idletasks()
+        if (sys.platform == "darwin" and getattr(sys, "frozen", False)
+                and os.environ.get("EBL_VERIFY_BUNDLED_LIBRARIES") == "1"):
+            verify_bundled_macos_libraries()
     finally:
         sys.stdout = original_stdout
         root.destroy()
