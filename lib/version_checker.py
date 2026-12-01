@@ -4,6 +4,7 @@ import re
 import sys
 import platform
 from pathlib import Path
+from urllib.parse import urlparse
 import threading
 from typing import Optional, Tuple
 import tkinter as tk
@@ -81,14 +82,15 @@ class VersionChecker:
                     releases.extend(response.json())
                     url = response.links.get("next", {}).get("url")
                     # Only follow GitHub's own pagination links.
-                    if url and not url.startswith(GITHUB_API_URL.removesuffix("/latest") + "?"):
+                    if url and (urlparse(url).scheme != "https" or urlparse(url).netloc != "api.github.com"):
                         raise ValueError("Unexpected pagination URL")
                 latest = newest_snapshot(releases, platform.machine())
                 if latest is None:
                     self._handle_check_failure("no_snapshot")
                     return
                 sequence, self.latest_version = latest
-                self.is_newer_available = sequence > BUILD_INFO["sequence"]
+                self.is_newer_available = (sequence > BUILD_INFO["sequence"]
+                                           and self.latest_version != "macos-build-" + BUILD_INFO["sha"])
                 self.check_completed = True
                 if self.callback:
                     self.callback(self.latest_version, self.is_newer_available)
