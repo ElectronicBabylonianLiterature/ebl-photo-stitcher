@@ -2,6 +2,11 @@ set -euo pipefail
 tag="macos-build-$GITHUB_SHA"
 expected='["dependencies-arm64.txt","dependencies-x86_64.txt","eBL_Photo_Stitcher_macOS_arm64.zip","eBL_Photo_Stitcher_macOS_arm64.zip.sha256","eBL_Photo_Stitcher_macOS_x86_64.zip","eBL_Photo_Stitcher_macOS_x86_64.zip.sha256"]'
 
+title="macOS build #$GITHUB_RUN_NUMBER ($(echo "$GITHUB_SHA" | cut -c1-12))"
+notes="Build sequence: $GITHUB_RUN_NUMBER
+
+Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
 release_json() {
   gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets
 }
@@ -29,11 +34,9 @@ else
   # can be retried without exposing an incomplete download.
   gh release create "$tag" --draft --target "$GITHUB_SHA" \
     --prerelease --latest=false \
-    --title "macOS build #$GITHUB_RUN_NUMBER ($(echo "$GITHUB_SHA" | cut -c1-12))" \
-    --notes "$(printf 'Build sequence: %s\n\n' "$GITHUB_RUN_NUMBER")
-Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    --title "$title" --notes "$notes"
 fi
 
 gh release upload "$tag" packages/*.zip packages/*.sha256 packages/dependencies-*.txt --clobber
 release_json | complete
-gh release edit "$tag" --draft=false --prerelease --latest=false
+gh release edit "$tag" --draft=false --prerelease --latest=false --title "$title" --notes "$notes"
