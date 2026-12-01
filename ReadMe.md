@@ -137,12 +137,12 @@ These instructions are for people who want to **use** the ready-made Mac app. Yo
 
 ### Step 1: Download and Unzip the App
 
-1. Open the [Releases page](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases). For the latest changes, choose the newest **macOS build** pre-release for the desired main-branch commit. For an official versioned release, use the [latest stable release](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases/latest).
-2. In the Apple menu, select **About This Mac**. If the **Chip** is Apple M-series, download `eBL_Photo_Stitcher_macOS_arm64.zip`. If the **Processor** is Intel, download `eBL_Photo_Stitcher_macOS_x86_64.zip`. Older releases may contain the legacy Apple Silicon file `eBL_Photo_Stitcher_macOS.zip` instead.
+1. Open the [Releases page](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases). For the latest changes, choose the **macOS build** pre-release with the highest build number (not the most recent publication date). For an official versioned release, use the [latest stable release](https://github.com/ElectronicBabylonianLiterature/ebl-photo-stitcher/releases/latest).
+2. These automated packages target macOS 15 (Sequoia) or later; older systems are not supported by these builds. In the Apple menu, select **About This Mac**. If the **Chip** is Apple M-series, download `eBL_Photo_Stitcher_macOS_arm64.zip`. If the **Processor** is Intel, download `eBL_Photo_Stitcher_macOS_x86_64.zip`. Older releases may contain the legacy Apple Silicon file `eBL_Photo_Stitcher_macOS.zip` instead.
 3. Double-click the ZIP in Downloads to extract **eBL Photo Stitcher.app**, then drag it into Applications.
 4. For subsequent updates, return to the Releases page and download the newer package for your Mac.
 
-The corresponding `.sha256` files are optional integrity checks, not installers. The snapshot release notes link to the exact source commit and build run. These automated snapshots are pre-releases, not a substitute for official stable versions; use stable releases if you do not need the newest changes.
+The corresponding `.sha256` files are optional integrity checks, not installers. Dependency manifests record the resolved Python and Homebrew versions. Snapshot builds display their commit identifier and check for newer numbered snapshots; stable builds check stable releases. The snapshot release notes link to the exact source commit and build run. These automated snapshots are pre-releases, not a substitute for official stable versions; use stable releases if you do not need the newest changes.
 
 ### Step 2: Allow macOS to Open the App
 
