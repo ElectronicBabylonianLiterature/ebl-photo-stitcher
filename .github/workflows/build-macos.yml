@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: macos-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-macos:
     name: Build and verify macOS (${{ matrix.arch }})
@@ -46,19 +50,23 @@ jobs:
           python -c 'import os, platform; assert platform.machine() == os.environ["ARCH"]'
 
       - name: Install Homebrew dependencies
-        run: brew install cairo libffi gobject-introspection
+        run: brew install cairo libffi gobject-introspection inih exiv2
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pyinstaller
+          python -m pip install --only-binary=:all: -r requirements.txt -c constraints-macos.txt
+          python -m pip install pyinstaller==6.22.3
           python -m pip check
 
       - name: Build macOS app
         env:
           EBL_SKIP_MACOS_INSTALLER: '1'
-        run: python -m PyInstaller eBL_Photo_Stitcher_MacOS.spec --clean
+        run: |
+          # These paths are used only during the build, never by the installed app.
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib:$(brew --prefix exiv2)/lib:$(brew --prefix inih)/lib"
+          python -c 'import cairosvg, pyexiv2, rawpy, cv2, onnxruntime; from rembg import remove'
+          python -m PyInstaller eBL_Photo_Stitcher_MacOS.spec --clean
 
       - name: Archive application and verify the extracted bundle
         env:
