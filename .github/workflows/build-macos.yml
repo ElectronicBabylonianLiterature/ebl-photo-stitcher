@@ -59,6 +59,26 @@ jobs:
           python -m pip install pyinstaller==6.22.3
           python -m pip check
 
+      - name: Record build identity and dependencies
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p build
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          ref = os.environ["GITHUB_REF"]
+          info = {"sha": os.environ["GITHUB_SHA"],
+                  "sequence": int(os.environ["GITHUB_RUN_NUMBER"]),
+                  "channel": "snapshot" if ref == "refs/heads/main" else
+                             "stable" if ref.startswith("refs/tags/v") else "test"}
+          if info["channel"] == "stable":
+              info["version"] = ref.removeprefix("refs/tags/")
+          Path("build/build-info.json").write_text(json.dumps(info))
+          PY
+          python -m pip freeze > "build/dependencies-$ARCH.txt"
+          brew list --versions >> "build/dependencies-$ARCH.txt"
+
       - name: Build macOS app
         env:
           EBL_SKIP_MACOS_INSTALLER: '1'
@@ -100,6 +120,7 @@ jobs:
           subprocess.run([sys.argv[1], "--smoke-test"], cwd=sys.argv[2],
                          env=env, check=True, timeout=120)
           PY
+          cp "build/dependencies-$ARCH.txt" dist/
           (cd dist && shasum -a 256 "$zip" > "$zip.sha256")
 
       - name: Upload verified build artifact
@@ -109,6 +130,7 @@ jobs:
           path: |
             dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip
             dist/eBL_Photo_Stitcher_macOS_${{ matrix.arch }}.zip.sha256
+            dist/dependencies-${{ matrix.arch }}.txt
           if-no-files-found: error
           overwrite: true
 
@@ -147,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="macos-build-$GITHUB_SHA"
-          expected='["eBL_Photo_Stitcher_macOS_arm64.zip","eBL_Photo_Stitcher_macOS_arm64.zip.sha256","eBL_Photo_Stitcher_macOS_x86_64.zip","eBL_Photo_Stitcher_macOS_x86_64.zip.sha256"]'
+          expected='["dependencies-arm64.txt","dependencies-x86_64.txt","eBL_Photo_Stitcher_macOS_arm64.zip","eBL_Photo_Stitcher_macOS_arm64.zip.sha256","eBL_Photo_Stitcher_macOS_x86_64.zip","eBL_Photo_Stitcher_macOS_x86_64.zip.sha256"]'
 
           release_json() {
             gh release view "$tag" --json isDraft,isPrerelease,targetCommitish,assets
@@ -176,11 +198,12 @@ jobs:
             # can be retried without exposing an incomplete download.
             gh release create "$tag" --draft --target "$GITHUB_SHA" \
               --prerelease --latest=false \
-              --title "macOS build $(echo "$GITHUB_SHA" | cut -c1-12)" \
-              --notes "Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+              --title "macOS build #$GITHUB_RUN_NUMBER ($(echo "$GITHUB_SHA" | cut -c1-12))" \
+              --notes "$(printf 'Build sequence: %s\n\n' "$GITHUB_RUN_NUMBER")
+          Automated main-branch snapshot of commit $GITHUB_SHA. Select arm64 for Apple Silicon or x86_64 for Intel. These archives are not Developer ID signed/notarized. Build: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
 
-          gh release upload "$tag" packages/*.zip packages/*.sha256 --clobber
+          gh release upload "$tag" packages/*.zip packages/*.sha256 packages/dependencies-*.txt --clobber
           release_json | complete
           gh release edit "$tag" --draft=false --prerelease --latest=false
 
@@ -191,4 +214,5 @@ jobs:
           files: |
             packages/*.zip
             packages/*.sha256
+            packages/dependencies-*.txt
           fail_on_unmatched_files: true
