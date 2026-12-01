@@ -464,9 +464,9 @@ def smoke_test():
         raise RuntimeError("ONNX Runtime CPU provider is unavailable")
     if not cairosvg.svg2png(
         bytestring=b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-    ).startswith(b"\\x89PNG"):
+    ).startswith(bytes.fromhex("89504e47")):
         raise RuntimeError("Cairo SVG rendering failed")
-    if not cv2.__version__ or not rawpy or not pyexiv2:
+    if not cv2.__version__ or not hasattr(rawpy, "imread") or not hasattr(pyexiv2, "Image"):
         raise RuntimeError("Native imaging libraries failed to load")
     for path in (ICON_FILE_ASSET_PATH, RULER_TEMPLATE_1CM_PATH_ASSET,
                  RULER_TEMPLATE_2CM_PATH_ASSET, RULER_TEMPLATE_5CM_PATH_ASSET):
